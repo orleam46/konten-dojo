@@ -155,6 +155,17 @@ async function openSavedDojoEntry(entryId, targetTab) {
   }
 }
 
+async function exportSavedPuzzlePair(entryId) {
+  try {
+    const res = await fetch(`/api/paipu/file/${encodeURIComponent(entryId)}`);
+    if (!res.ok) throw new Error(await res.text());
+    const {meta, payload} = await res.json();
+    downloadReplayJson(payload, meta.filename);
+  } catch (e) {
+    showToast("导出失败：" + (e.message || e));
+  }
+}
+
 async function openSavedMajsoulEntry(entryId, mode, povSeat = null, itemIndex = null) {
   try {
     const res = await fetch("/api/paipu/open_majsoul", {
@@ -314,7 +325,8 @@ function renderPaipuLibrary() {
         <span class="pl-item-btns">
           ${isPz
             ? `<button class="pl-mini-btn gold" onclick="openSavedDojoEntry('${e.id}','puzzle')">重做</button>
-               <button class="pl-mini-btn green" onclick="openSavedDojoEntry('${e.id}','play')">接管</button>`
+               ${e.puzzle_mode === "pair" ? `<button class="pl-mini-btn" onclick="exportSavedPuzzlePair('${e.id}')">导出</button>`
+                 : `<button class="pl-mini-btn green" onclick="openSavedDojoEntry('${e.id}','play')">接管</button>`}`
             : `<button class="pl-mini-btn green" onclick="openSavedDojoEntry('${e.id}','play')">续局</button>
                <button class="pl-mini-btn gold" onclick="openSavedDojoEntry('${e.id}','puzzle')">何切</button>`}
           ${delBtn}

@@ -114,11 +114,12 @@ function resetPuzzlePicks() {
   pzBestPick = null;
   pzWorstPick = null;
   pzRevealed = false;
+  syncDefenseReading("pz", null);
   pzShowHiddenHands = false;
 }
 
 function togglePuzzleHiddenHands() {
-  if (!pzData || !pzData.hidden_hands) return;
+  if (pzLoading || !pzData || pzData.mode === "pair" || !pzData.hidden_hands) return;
   pzShowHiddenHands = !pzShowHiddenHands;
   renderPuzzle();
 }
@@ -128,10 +129,12 @@ function setPuzzleStage(st) {
   const sel = document.getElementById("pzScenarioSel");
   if (sel && sel.value !== st) sel.value = st;
   if (msJob) exitMajsoulQueue(true);
+  syncTrainingSelectors();
   loadPuzzle(true);
 }
 
 function setPuzzleChoices(n) {
+  if (pairKindForStage(pzStage)) return;
   pzNumChoices = n;
   const sel = document.getElementById("pzChoiceSel");
   if (sel && parseInt(sel.value, 10) !== n) sel.value = String(n);
@@ -141,6 +144,28 @@ function setPuzzleChoices(n) {
     return;
   }
   loadPuzzle(true);
+}
+
+const pairStageLabels = { score: "点况双题", river: "牌河双题" };
+function pairKindForStage(stage) {
+  return stage === "pair_score" ? "score" : stage === "pair_river" ? "river" : null;
+}
+
+function syncTrainingSelectors() {
+  document.getElementById("pzScenarioSel").value = pzStage;
+  const type = document.getElementById("pzChoiceSel");
+  type.disabled = !!pairKindForStage(pzStage);
+  type.value = type.disabled ? "2" : String(pzNumChoices);
+}
+
+let puzzleRequest = null;
+function cancelPuzzleRequest() {
+  if (!puzzleRequest) return;
+  puzzleRequest.abort();
+  puzzleRequest = null;
+  pzLoading = false;
+  document.getElementById("genPuzzleBtn").disabled = false;
+  document.getElementById("genPuzzleBtn").textContent = "下一题 →";
 }
 
 let pzPollTimer = null;
@@ -362,13 +387,16 @@ function restorePuzzleFromHistory(idx) {
 }
 
 function prevPuzzle() {
-  if (pzLoading || pzHistIdx <= 0) return;
+  if (pzLoading || pzHistIdx < 0 || (pzData && pzHistIdx === 0)) return;
   syncCurrentPuzzleHistory();
-  restorePuzzleFromHistory(pzHistIdx - 1);
+  restorePuzzleFromHistory(pzData ? pzHistIdx - 1 : pzHistIdx);
 }
 
 async function loadPuzzle(forceNew = false) {
-  if (pzLoading) return;
+  if (pzLoading) {
+    if (!forceNew || !puzzleRequest) return;
+    cancelPuzzleRequest();
+  }
   if (msJob && !forceNew) {
     if (msJobIdx + 1 < msJob.items.length) {
       await loadMajsoulMistakeItem(msJobIdx + 1);
@@ -384,7 +412,13 @@ async function loadPuzzle(forceNew = false) {
   }
   stopPuzzlePoll();
   stopDeepRolloutPoll(true);
+  const controller = new AbortController();
+  puzzleRequest = controller;
+  const stage = pzStage;
+  const numChoices = pzNumChoices;
+  const kind = pairKindForStage(stage);
   pzLoading = true;
+  pzData = null;
   resetPuzzlePicks();
   const btn = document.getElementById("genPuzzleBtn");
   btn.textContent = "生成中…";
@@ -394,29 +428,52 @@ async function loadPuzzle(forceNew = false) {
   const pill = document.getElementById("pzStepPill");
   if (pill) pill.className = "pz-step-pill";
   const optsEl = document.getElementById("pzOptions");
+  document.getElementById("pzTableWrap").classList.add("training-pending");
+  document.getElementById("pzAnswerPanel").replaceChildren();
+  document.getElementById("pzIntentHint").textContent = "";
+  document.getElementById("pzCardTitle").textContent = pairStageLabels[kind] || "何切";
+  document.getElementById("pzVerdictPill").className = "verdict-pill";
+  document.getElementById("pzDeepBtn").style.display = "none";
+  syncRevealHandsBtn("pzRevealBtn", false, false);
+  document.getElementById("savePuzzleBtn").disabled = true;
+  document.getElementById("takeOverPzBtn").disabled = true;
   optsEl.className = "pz-options";
-  optsEl.innerHTML = `<span style="grid-column:1/-1;color:#fde68a;font-size:12.5px;">正在抽取高质量何切局面…</span>`;
+  optsEl.innerHTML = `<span class="training-status" role="status">${kind ? "正在生成同手牌的两个局面…" : "正在抽取何切局面…"}</span>`;
   try {
-    const res = await fetch("/api/puzzle", {
+    const res = await fetch(kind ? "/api/puzzle_pair" : "/api/puzzle", {
       method: "POST",
+      signal: controller.signal,
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ stage: pzStage, num_choices: pzNumChoices }),
+      body: JSON.stringify(kind ? {kind} : {stage, num_choices: numChoices}),
     });
     if (!res.ok) throw new Error(await res.text());
-    pzData = await res.json();
+    const result = await res.json();
+    if (puzzleRequest !== controller) return;
+    pzData = kind ? preparePuzzlePair(result, kind) : result;
+    pzData.trainingStage = stage;
+    pzData.trainingChoices = numChoices;
     pushPuzzleToHistory();
     renderPuzzle();
+    if (["pzScenarioSel", "pzChoiceSel", "genPuzzleBtn"].includes(document.activeElement?.id)) {
+      const title = document.getElementById("pzCardTitle");
+      title.tabIndex = -1;
+      title.focus({preventScroll: true});
+    }
     if (pzData.puzzle_id && pzData.analysis_status === "computing") {
       pollPuzzleAnalysis(pzData.puzzle_id);
     }
   } catch (e) {
+    if (puzzleRequest !== controller) return;
     console.error(e);
-    document.getElementById("pzOptions").innerHTML = `<span style="color:#f87171;">生成失败，请点「下一题」重试</span>`;
+    pzData = null;
+    optsEl.innerHTML = '<span class="training-status" role="alert">生成失败，可点「重试」重新出题，或切换训练场景。</span>';
   } finally {
+    if (puzzleRequest !== controller) return;
+    puzzleRequest = null;
     pzLoading = false;
-    btn.textContent = "下一题 →";
+    btn.textContent = pzData ? "下一题 →" : "重试";
     btn.disabled = false;
-    if (prevBtn) prevBtn.disabled = pzHistIdx <= 0;
+    if (prevBtn) prevBtn.disabled = pzData ? pzHistIdx <= 0 : pzHistIdx < 0;
   }
 }
 
@@ -490,8 +547,167 @@ function getPickedOptionObj() {
   return (pzData.options || []).find(o => o.letter === pzBestPick) || null;
 }
 
+function puzzleComparison(best, picked, second) {
+  if (!best || !picked) return null;
+  const pickedBest = best.action_idx === picked.action_idx;
+  const other = pickedBest ? second : picked;
+  if (!other || ![best, other].every(o => ["dahai", "reach"].includes(o.mjai_type) && o.pai)) return null;
+  const omitted = new Map();
+  for (const [option, peer] of [[best, other], [other, best]]) {
+    const ref = option.comparison;
+    if (ref?.pai === peer.pai && typeof ref.text === "string" && ref.text) omitted.set(option.action_idx, ref.text);
+  }
+  let text = omitted.get(other.action_idx) || omitted.get(best.action_idx);
+  if (!text && best.pai === other.pai && best.shanten === 0 && other.shanten === 0) {
+    text = "两种打法切出同一张牌，听口相同。";
+  }
+  if (!text) return null;
+  const name = o => escapeHtmlText(o.label.replace(/\s*\((?:[1-9][mps]r?|[ESWNPFC])\)$/, ""));
+  const html = `<section class="choice-comparison"><b>首选${name(best)} · ${pickedBest ? "次选" : "你选"}${name(other)}</b><p>${escapeHtmlText(text)}</p></section>`;
+  return { html, omitted };
+}
+
+function samePairValue(left, right) {
+  if (left === right) return true;
+  if (!left || !right || typeof left !== "object" || typeof right !== "object"
+      || Array.isArray(left) !== Array.isArray(right)) return false;
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every(k => Object.hasOwn(right, k) && samePairValue(left[k], right[k]));
+}
+
+function pairBoardsMatch(a, b, kind) {
+  if (kind === "score") {
+    const {scores: left, ...aTable} = a;
+    const {scores: right, ...bTable} = b;
+    const total = points => points.reduce((sum, n) => sum + n, 0);
+    return total(left) === total(right) && !samePairValue(left, right) && samePairValue(aTable, bTable);
+  }
+  const upperA = a.discards[3].at(-1);
+  const upperB = b.discards[3].at(-1);
+  if (!upperA || !upperB || upperA.pai === upperB.pai) return false;
+  // Match even the flags on the last discard. Only its tile identity may differ.
+  const compared = {...b, discards: [...b.discards.slice(0, 3), [...b.discards[3].slice(0, -1), {...upperB, pai: upperA.pai}]]};
+  return samePairValue(a, compared);
+}
+
+function preparePuzzlePair(pair, kind) {
+  const choices = pair?.choices;
+  const tile = p => typeof p === "string" && /^(?:[1-9][mps]|5[mps]r|[ESWNPFC])$/.test(p);
+  const four = (rows, check) => Array.isArray(rows) && rows.length === 4 && rows.every(check);
+  const boardOk = b => b && /^[东南西北][1-4]局$/.test(b.round_label)
+    && [b.honba, b.kyotaku, b.live_left, b.oya, b.last_actor].every(Number.isInteger)
+    && b.oya >= 0 && b.oya <= 3 && b.last_actor >= -1 && b.last_actor <= 3 && typeof b.has_drawn_gap === "boolean"
+    && Array.isArray(b.human_hand) && b.human_hand.length <= 14 && b.human_hand.every(tile)
+    && four(b.scores, Number.isFinite) && four(b.seat_winds, w => ["东","南","西","北"].includes(w))
+    && four(b.opp_hand_counts, n => Number.isInteger(n) && n >= 0 && n <= 14)
+    && four(b.names, n => typeof n === "string") && four(b.riichi_declared, flag => typeof flag === "boolean")
+    && Array.isArray(b.dora_markers) && b.dora_markers.every(tile) && Array.isArray(b.dora_tiles) && b.dora_tiles.every(tile)
+    && four(b.discards, row => Array.isArray(row) && row.every(d => tile(d?.pai)))
+    && four(b.melds, row => Array.isArray(row) && row.every(m => Array.isArray(m?.tiles) && m.tiles.every(tile)));
+  const valid = ["score", "river"].includes(kind) && pair?.kind === kind && Array.isArray(choices) && choices.length === 2
+    && choices.every(tile)
+    && choices[0] !== choices[1] && Array.isArray(pair.rounds) && pair.rounds.length === 2
+    && pair.rounds.every(r => boardOk(r?.board) && choices.every(p => r.board.human_hand.includes(p) && typeof r.reasons?.[p] === "string")
+      && Array.isArray(r.acceptable) && r.acceptable.length && r.acceptable.every(p => choices.includes(p)));
+  if (!valid) throw new Error("双题数据不完整");
+  const [a,b] = pair.rounds;
+  if (!pairBoardsMatch(a.board, b.board, kind)) throw new Error("双题局面不匹配，请检查手牌、摸牌和对照条件");
+  return { id: pair.id, kind, choices, rounds: pair.rounds, summary: pair.summary, mode: "pair", pairPicks: [], pairView: 0 };
+}
+
+function pairTileName(pai) {
+  return (pai.endsWith("r") ? "赤" : "") + defensePaiName(deaka(pai));
+}
+
+function answerPuzzlePair(index) {
+  if (pzLoading || pzData?.mode !== "pair" || pzRevealed || ![0, 1].includes(index)) return;
+  pzData.pairPicks.push(pzData.choices[index]);
+  pzData.pairView = 1;
+  pzRevealed = pzData.pairPicks.length === 2;
+  renderPuzzle();
+}
+
+function viewPairRound(index) {
+  if (pzData?.mode !== "pair" || !pzRevealed || ![0, 1].includes(index)) return;
+  pzData.pairView = index;
+  renderPuzzle();
+}
+
+function renderPuzzlePair() {
+  const pair = pzData;
+  const which = pair.pairView;
+  const round = pair.rounds[which];
+  const board = round.board;
+  const roundName = i => i === 0 ? "A" : "B";
+  const chosen = pair.pairPicks[which];
+  const scorePair = pair.kind === "score";
+  const title = pairStageLabels[pair.kind];
+  const byId = id => document.getElementById(id);
+  renderSharedTable("pz", board, Number.isInteger(round.shanten) ? round.shanten : 0, [], false, false, null);
+  if (!Number.isInteger(round.shanten)) byId("pzShantenBadge").textContent = "";
+  const tagged = new Set();
+  byId("pzHumanHand").innerHTML = board.human_hand.map((p, i) => {
+    const index = pair.choices.indexOf(p);
+    const target = index >= 0 && !pzRevealed;
+    const gap = board.has_drawn_gap && i === board.human_hand.length - 1 ? "drawn-gap " : "";
+    const tag = target && !tagged.has(p) ? `<span class="tile-opt-tag">${index + 1}</span>` : "";
+    tagged.add(p);
+    return `<div class="hand-slot">${tag}${tileHtmlForBoard(p, board.dora_tiles, "lg", gap + (target ? "playable" : ""), target ? `if(event.detail<2)answerPuzzlePair(${index})` : "")}</div>`;
+  }).join("");
+  syncDefenseReading("pz", pzRevealed ? board : null, chosen);
+  byId("pzActionBar").className = "pz-action-bar";
+  byId("pzActionBar").replaceChildren();
+  byId("msQueueBar").style.display = "none";
+  byId("pzDeepBtn").style.display = "none";
+  syncRevealHandsBtn("pzRevealBtn", false, false);
+  byId("takeOverPzBtn").disabled = true;
+  byId("prevPzBtn").disabled = pzHistIdx <= 0;
+  byId("pzStepPill").className = "pz-step-pill";
+  byId("pzStepPill").replaceChildren();
+  byId("pzVerdictPill").className = "verdict-pill";
+  byId("pzCardTitle").textContent = title + (pzRevealed ? " · 对照解析" : " · 局面 " + roundName(which));
+  byId("pzIntentHint").textContent = pzRevealed ? "两次作答已完成" : "第 " + (which + 1) + " / 2 题";
+  const opts = byId("pzOptions");
+  opts.className = "pz-options" + (pzRevealed ? " hidden-opts" : "");
+  opts.innerHTML = pzRevealed ? "" : pair.choices.map((p,i) =>
+    `<button type="button" class="pz-card" onclick="if(event.detail<2)answerPuzzlePair(${i})"><span class="pz-letter">${i + 1}</span>
+      ${tileHtmlForBoard(p, board.dora_tiles, "sm")}<span class="pz-card-title">切${pairTileName(p)}</span></button>`).join("");
+  const answer = byId("pzAnswerPanel");
+  if (!pzRevealed) {
+    const question = scorePair ? "按当前点况，你会优先切哪张牌？" : "两种切法的向听数相同。哪种切法留下的未见有效进张更多？";
+    const progress = which === 0 ? "两题使用同一手牌，交完两题后看解析。" : `局面 A 已选切${pairTileName(pair.pairPicks[0])}。请按局面 B 重新判断。`;
+    answer.innerHTML = `<p class="pair-question">${question}</p><p>${progress}</p><small>点击手牌、选项或按 1 / 2 作答。</small>`;
+  } else {
+    const tabs = pair.rounds.map((_,i) => `<button type="button" aria-pressed="${i === which}" onclick="viewPairRound(${i})">看局面 ${roundName(i)}</button>`).join("");
+    const sections = pair.rounds.map((r,i) => {
+      const pick = pair.pairPicks[i];
+      const correct = r.acceptable.includes(pick);
+      const accepted = r.acceptable.map(p => "切" + pairTileName(p)).join(" / ");
+      return `<section class="pair-result"><h4>局面 ${roundName(i)} · ${correct ? "答对" : "再看一眼"}</h4>
+        <p>你选切${pairTileName(pick)} · ${scorePair ? "首选" : "进张最多"} ${accepted}</p>
+        ${pair.choices.map(p => `<p><b>切${pairTileName(p)}</b>　${escapeHtmlText(r.reasons[p])}</p>`).join("")}</section>`;
+    });
+    answer.innerHTML = `<div class="pair-switch" onkeydown="event.stopPropagation()">${tabs}</div>
+      <p class="pair-takeaway">${escapeHtmlText(pair.summary || "")}</p>${sections.join("")}`;
+  }
+  syncCurrentPuzzleHistory();
+}
+
 function renderPuzzle() {
   if (!pzData) return;
+  document.getElementById("pzTableWrap").classList.remove("training-pending");
+  if (pzData.trainingStage) {
+    pzStage = pzData.trainingStage;
+    pzNumChoices = pzData.trainingChoices;
+  } else if (pairKindForStage(pzStage)) {
+    pzStage = "all";
+  }
+  syncTrainingSelectors();
+  document.getElementById("savePuzzleBtn").disabled = false;
+  if (pzData.mode === "pair") {
+    renderPuzzlePair();
+    return;
+  }
   const b = pzData.board;
   const dt = b.dora_tiles;
   const freeMode = isFreePuzzle();
@@ -577,6 +793,9 @@ function renderPuzzle() {
     return `<div class="hand-slot">${tagHtml}${tileHtmlForBoard(pai, dt, "lg", extra, clickJs)}</div>`;
   }).join("");
 
+  const pickedDiscard = ["dahai", "reach"].includes(pickedObj?.mjai_type) ? pickedObj.pai : "";
+  syncDefenseReading("pz", pzRevealed ? b : null, pickedDiscard);
+
   // Hand-area action bar for non-discard options (立直/碰/吃/杠/跳过) & declared-riichi banner
   const pzActBar = document.getElementById("pzActionBar");
   if (pzActBar) {
@@ -648,7 +867,7 @@ function renderPuzzle() {
       ansEl.innerHTML = `<div style="color:#9cc2b4;line-height:1.65;padding:6px 2px;">
         <b style="color:#fde68a;">自由切模式（无选项剧透）</b><br>
         请像真实对局一样，直接点击手牌切牌或点击手牌上方的动作印章（立直 / 吃 / 碰 / 杠 / 跳过）作答。<br>
-        <small style="color:#6d9487;">作答后将展示 Mortal-S42 前 4 推荐与 ${expectedRollouts} 盘残局推演；空格/回车下一题</small>
+        <small style="color:#6d9487;">作答后可查看推荐、牌理与残局推演。空格或回车进入下一题。</small>
       </div>`;
     } else {
       const letterRange = pzData.options.map(o => o.letter).join("/");
@@ -698,8 +917,8 @@ function renderPuzzle() {
       const pc = pzData.imported_prev_choice;
       const prevTxt = pc.best
         ? `最优 ${pc.best.letter}(${pc.best.label})`
-        : `${pc.letter} · ${pc.label}`;
-      html += `<div style="font-size:11px;color:#c4b5fd;margin:0 0 8px;">存档记录曾选：${prevTxt}</div>`;
+        : (pc.letter ? `${pc.letter} · ${pc.label}` : pc.label);
+      html += `<div style="font-size:11px;color:#c4b5fd;margin:0 0 8px;">存档记录曾选：${escapeHtmlText(prevTxt)}</div>`;
     }
     const ai1An = analysisMap && pzData.ranked && pzData.ranked[0]
       ? analysisMap[String(pzData.ranked[0].action_idx)]
@@ -709,6 +928,10 @@ function renderPuzzle() {
       : null;
 
     const displayList = [...(pzData.ranked || [])];
+    if (displayList.some(o => o.reasoning?.length)) html += reasonSourceHtml;
+    const comparison = puzzleComparison(displayList[0], pickedObj, displayList[1]);
+    if (comparison) html += comparison.html;
+    html += scoreComparisonHtml(pzData.score_comparison);
     if (freeMode && pickedObj && !displayList.some(x => x.action_idx === pickedObj.action_idx)) {
       displayList.push({ ...pickedObj, _outsideTop: true });
     }
@@ -725,17 +948,11 @@ function renderPuzzle() {
       const isPicked = pickedObj && item.action_idx === pickedObj.action_idx;
       if (isPicked) {
         itemCls += item.is_best ? " picked-ok" : " picked-wrong";
-        if (freeMode) pickTag = `<span class="pick-badge ${item.is_best ? "ok" : "no"}">你的选择</span>`;
+        pickTag = `<span class="pick-badge ${item.is_best ? "ok" : "no"}">你的选择</span>`;
       }
 
       const an = analysisMap ? analysisMap[String(item.action_idx)] : null;
-      const shVal = an && an.shanten !== undefined ? an.shanten : item.shanten;
-      const ukeVal = an && an.ukeire !== undefined ? an.ukeire : item.ukeire;
-
       let intentHtml = "";
-      const ukeTag = (shVal !== undefined && ukeVal !== undefined)
-        ? `<span class="uke-tag">${shVal === 0 ? "听牌" : shVal + "向听"} · 进张${ukeVal}枚</span>`
-        : "";
 
       if (an) {
         const dealCls = an.deal_in_rate >= 15 ? "m-deal" : "m-deal low";
@@ -761,21 +978,16 @@ function renderPuzzle() {
             }
           }
         }
-        let chips = ukeTag;
-        if (an.is_fold) {
-          chips += `<span class="yaku-chip fold">弃和 / 兜牌</span>`;
-        } else {
-          if (an.top_yaku && an.top_yaku.length > 0) {
-            chips += an.top_yaku.map(y => `<span class="yaku-chip">${y.name} ${y.pct}%</span>`).join("");
-          } else if (an.win_rate === 0) {
-            chips += `<span class="yaku-chip fold">兜牌 / 过渡</span>`;
-          }
-          if (an.call_rate >= 25) {
-            chips += `<span class="yaku-chip call">副露 ${Math.round(an.call_rate)}%</span>`;
-          }
+        let chips = "";
+        if (an.top_yaku?.length) {
+          chips += an.top_yaku.map(y => `<span class="yaku-chip">${y.name} ${y.pct}%</span>`).join("");
+        }
+        if (an.call_rate >= 25) {
+          chips += `<span class="yaku-chip call">副露 ${Math.round(an.call_rate)}%</span>`;
         }
         intentHtml = `<div class="intent-box">
           <div class="intent-metrics">
+            <span class="sim-label">推演</span>
             ${evTxt}
             <span>和 <b class="m-win">${an.win_rate}%</b></span>
             <span>铳 <b class="${dealCls}">${an.deal_in_rate}%</b></span>
@@ -783,18 +995,18 @@ function renderPuzzle() {
           </div>
           ${chips ? `<div class="yaku-row">${chips}</div>` : ""}
         </div>`;
-      } else if (ukeTag) {
-        intentHtml = `<div class="intent-box"><div class="yaku-row">${ukeTag}</div></div>`;
       }
 
       const barColor = i === 0 ? "background:#4ade80;" : "";
+      const discard = ["dahai", "reach"].includes(item.mjai_type) ? item.pai : null;
       return `<div class="${itemCls}">
         <div style="flex:1;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;flex-wrap:wrap;">
-            <span class="hint-title-left"><span>${lTag}${item.label}</span>${aiTag}${pickTag}</span>
+            <span class="hint-title-left">${defenseCandidateLabel("pz", discard, lTag + item.label)}${aiTag}${pickTag}</span>
             <span style="color:#7dd3fc;white-space:nowrap;font-weight:700;" title="${qHover}">${item.rel_prob}%</span>
           </div>
           <div class="hint-bar-bg"><div class="hint-bar-fill" style="width:${Math.min(100, item.rel_prob)}%;${barColor}"></div></div>
+          ${renderOptionReasoning(item, comparison?.omitted.get(item.action_idx), an)}
           ${intentHtml}
         </div>
       </div>`;
@@ -859,6 +1071,10 @@ function answerFreeAction(actionIdx) {
 }
 
 function answerPuzzle(letter) {
+  if (pzData?.mode === "pair") {
+    if (letter === "A" || letter === "B") answerPuzzlePair(letter === "A" ? 0 : 1);
+    return;
+  }
   if (!pzData || pzRevealed || isFreePuzzle()) return;
   const opt = pzData.options.find(o => o.letter === letter);
   if (!opt) return;

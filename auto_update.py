@@ -1,4 +1,4 @@
-"""Safe auto-updater invoked by 启动魂天道场.bat before server.py starts."""
+"""Manually check the current tracking branch for a fast-forward update."""
 
 import hashlib
 import pathlib

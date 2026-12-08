@@ -61,6 +61,7 @@
     display: flex;
     flex-direction: column;
     justify-content: center;
+    gap: 2px;
     line-height: 1;
   }
   .brand-title {
@@ -117,9 +118,56 @@
     padding: 5px 6px; border-radius: 5px; margin-bottom: 4px;
     background: rgba(255,255,255,0.04);
   }
-  .hint-item:first-child { background: rgba(56, 189, 248, 0.16); border: 1px solid rgba(56, 189, 248, 0.4); }
+  .hint-item:first-child, .hint-item.hint-best { background: rgba(56, 189, 248, 0.16); border: 1px solid rgba(56, 189, 248, 0.4); }
   .hint-bar-bg { height: 4px; background: rgba(255,255,255,0.08); border-radius: 2px; margin-top: 3px; overflow: hidden; }
   .hint-bar-fill { height: 100%; background: var(--cyan); }
+  .option-reasoning, .choice-comparison {
+    font-size: 12px; line-height: 1.55; color: #d5e7df;
+    overflow-wrap: anywhere;
+  }
+  .option-reasoning { margin-top: 6px; }
+  .option-reasoning b, .choice-comparison b {
+    font-size: 11px; font-weight: 700; color: #f5d981;
+  }
+  .option-reasoning ul { margin: 2px 0 0; padding-left: 1.15em; }
+  .option-reasoning li + li { margin-top: 2px; }
+  .option-reasoning li::marker { color: #8fb8aa; }
+  .choice-comparison {
+    border-left: 2px solid #d4b75d; margin-bottom: 8px; padding: 2px 8px;
+  }
+  .choice-comparison p { margin: 2px 0; }
+  .reason-source { font-size: 11px; color: #a9c4b8; margin: 0 0 6px; }
+  .sim-label { font-weight: 700; color: #9dbad4; }
+  .puzzle-result-scroll { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
+  #pzAnswerPanel { flex: 1; min-height: 0; overflow-y: auto; padding-right: 2px; }
+  .defense-inspector { flex: none; }
+  .defense-inspector[hidden], .defense-inspector [hidden] { display: none; }
+  #pzDefensePanel { margin-bottom: 8px; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+  #pzDefensePanel[open] { height: min(40%, 200px); overflow-y: auto; padding-right: 2px; }
+  #pzDefensePanel[open] summary { position: sticky; z-index: 1; top: 0; background: #10231c; }
+  .defense-inspector summary { cursor: pointer; color: #f5d981; font-size: 13px; font-weight: 700; }
+  .defense-body { margin-top: 8px; font-size: 12px; color: #c7dfd3; line-height: 1.55; }
+  .defense-picker { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .defense-picker select { min-height: 30px; }
+  .defense-rows { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+  .defense-rows button {
+    display: grid; gap: 1px; min-width: 0;
+    text-align: left; min-height: 30px; padding: 5px 8px; font-weight: 400;
+    background: #192f29; color: #d6e6dd;
+  }
+  .defense-rows button span { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .defense-rows button[aria-pressed=true], .defense-seat[aria-pressed=true] { border-color: #e4c372; }
+  .defense-rows :is([data-kind=genbutsu], [data-kind=no_wait]) span,
+  .defense-seat:is([data-kind=genbutsu], [data-kind=no_wait]) small { color: #a1efca; }
+  .defense-evidence-list:not(:empty) { margin-top: 7px; padding: 6px 8px; border-left: 2px solid #d2bc7d; }
+  .defense-evidence-list ul { margin-left: 1.2em; }
+  .defense-candidate {
+    color: inherit; font: inherit; background: transparent; border: 0;
+    padding: 2px; text-decoration: underline dotted #91bbaa; text-underline-offset: 3px;
+  }
+  .defense-candidate:focus-visible, .defense-inspector :focus-visible, .defense-seat:focus-visible {
+    outline: 2px solid #fde68a; outline-offset: 2px;
+  }
   .mini-tiles-grid {
     display: flex; flex-wrap: wrap; gap: 5px 6px; margin-top: 6px; align-items: center;
   }
@@ -1029,9 +1077,18 @@
     flex-direction: column;
   }
   #pzAnswerPanel {
-    flex: 1 0 auto;
+    flex: 1;
     padding-bottom: 0;
   }
+  #pzTableWrap.training-pending .table-stage { visibility: hidden; }
+  .training-status { grid-column: 1 / -1; color: #fde68a; padding: 5px 0; }
+  .pair-question { font-size: 14px; font-weight: 700; color: #f2ead7; margin: 4px 0; }
+  .pair-switch { display: flex; gap: 5px; margin-bottom: 7px; }
+  .pair-switch button[aria-pressed=true] { color: #ffe5a5; border-color: #d4b671; }
+  .pair-takeaway { color: #eee1c2; }
+  .pair-result { padding: 8px 0; border-bottom: 1px solid var(--border); }
+  .pair-result h4 { color: #f5d981; }
+  .pair-result p { margin: 3px 0; color: #c6ddd2; }
   #playSideBody,
   #paipuSideBody {
     padding-bottom: 10px;
@@ -1254,4 +1311,15 @@
   .pz-deep-btn:disabled {
     opacity: 0.45;
     cursor: not-allowed;
+  }
+
+  @media (max-height: 560px) and (min-width: 761px) {
+    #puzzleSideBody .pz-stats-card { max-height: 90px; flex: none; overflow-y: auto; }
+  }
+  @media (max-width: 760px) {
+    html, body { height: auto; min-height: 100%; overflow-x: hidden; overflow-y: auto; }
+    .app-shell { display: flex; flex-direction: column; height: auto; overflow: visible; }
+    .table-col { height: auto; width: 100%; aspect-ratio: 1180 / 880; flex: none; }
+    .right-dock { width: 100%; height: max(610px, 80dvh); flex: none; }
+    .defense-candidate, .defense-picker select { min-height: 32px; }
   }

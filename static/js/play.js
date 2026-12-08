@@ -238,17 +238,17 @@ function renderUkeirePanel() {
     html += `<div style="color:#89aba0;">${shDesc}（轮到你切牌时悬停手牌看进张）。</div>`;
   }
 
-  // Always show Riichi Genbutsu (现物) defense quick-check when any opponent is in Riichi!
+  // Group this turn's confirmed safe tiles by riichi opponent.
   const rs = gState.riichi_safe || [];
   if (rs.length > 0) {
     html += `<div class="safe-banner">`;
     for (const r of rs) {
-      html += `<div class="safe-head">对 ${r.label}(${r.wind}) 立直现物：</div>`;
+      html += `<div class="safe-head">对${r.label}（${r.wind}家立直）本巡可通的手牌</div>`;
       if (r.safe_tiles && r.safe_tiles.length > 0) {
         html += `<div class="mini-tiles-grid" style="margin-top:2px;margin-bottom:5px;">` +
           r.safe_tiles.map(p => tileHtml(p, "xs")).join("") + `</div>`;
       } else {
-        html += `<div style="font-size:11px;color:#fca5a5;margin-bottom:4px;">手牌中无现物安牌！</div>`;
+        html += `<div style="font-size:11px;color:#fca5a5;margin-bottom:4px;">手牌中暂无能确认安全的牌。</div>`;
       }
     }
     html += `</div>`;
@@ -261,17 +261,19 @@ function renderHintPanel() {
   const el = document.getElementById("hintPanel");
   const h = gState && gState.hint;
   if (!h || !h.available || !h.top || h.top.length === 0) {
-    el.innerHTML = `<span style="color:#89aba0;">轮到切牌时自动显示 Mortal Top-5 推荐与 Q 值。</span>`;
+    el.innerHTML = `<span style="color:#89aba0;">轮到你决策时显示 Mortal 推荐与牌理。</span>`;
     return;
   }
-  el.innerHTML = h.top.map((item, i) => `
-    <div class="hint-item">
+  const source = h.top.some(o => o.reasoning?.length) ? reasonSourceHtml : "";
+  el.innerHTML = source + scoreComparisonHtml(h.score_comparison) + h.top.map((item, i) => `
+    <div class="hint-item ${i === 0 ? "hint-best" : ""}">
       <div style="flex:1;">
         <div style="display:flex;justify-content:space-between;">
-          <b>${i === 0 ? "★ " : ""}${item.label}</b>
+          <b>${i === 0 ? "★ " : ""}${defenseCandidateLabel("", ["dahai", "reach"].includes(item.mjai?.type) ? item.mjai.pai : null, item.label)}</b>
           <span style="color:#7dd3fc;">${item.prob}% <small style="color:#94a3b8;">(Q=${item.q})</small></span>
         </div>
         <div class="hint-bar-bg"><div class="hint-bar-fill" style="width:${Math.min(100, item.prob)}%"></div></div>
+        ${renderOptionReasoning(item)}
       </div>
     </div>
   `).join("");
@@ -368,6 +370,7 @@ function render() {
   }
 
   // Render right sidebar panels
+  syncDefenseReading("", gState);
   const undoBtn = document.getElementById("undoPlayBtn");
   if (undoBtn) undoBtn.disabled = busy || !gState.can_undo;
   renderHintPanel();

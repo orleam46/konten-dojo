@@ -183,6 +183,28 @@
     border-color: rgba(56,189,248,0.7);
     color: #bae6fd;
   }
+  .opponent-info { display: grid; justify-items: center; gap: 2px; }
+  .opp-left-wrap .opponent-info { justify-items: start; }
+  .opp-right-wrap .opponent-info { justify-items: end; }
+  .opponent-info button { pointer-events: auto; cursor: pointer; }
+  .defense-seat {
+    display: grid; gap: 1px; max-width: 212px;
+    padding: 2px 6px; font-size: 15px; line-height: 1.25;
+    border: 1px solid #577368; color: #d5e8de; background: #12382c;
+  }
+  .defense-seat span, .defense-seat small {
+    min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .defense-seat small { color: #ffe1a1; font-size: 14px; }
+  .defense-seat[hidden], .defense-seat [hidden] { display: none; }
+  .defense-evidence { outline: 3px solid #e9cb80; outline-offset: 1px; }
+  .hand-tiles .tile.defense-inspected { outline: 3px dashed #75c6f9; outline-offset: 1px; }
+  .hand-tiles .tile[data-defense-kind]:not([data-defense-kind=""]):not([data-defense-kind=unknown])::after {
+    content: attr(data-defense-label); position: absolute; bottom: 1px; right: 1px;
+    max-width: 100%; overflow: hidden; white-space: nowrap; font: bold 11px/1.3 sans-serif;
+    color: #fff2c7; background: #5e4b24; border-radius: 3px; padding: 0 3px; pointer-events: none;
+  }
+  .hand-tiles .tile:is([data-defense-kind=genbutsu], [data-defense-kind=no_wait])::after { background: #15513c !important; color: #c2ffe2 !important; }
 
   /* Side melds (symmetric 3-slot flex: bottom-left for 上家, top-right for 下家) */
   .side-melds { display: flex; flex-direction: column; gap: 6px; flex: 1 1 0; min-height: max-content; }

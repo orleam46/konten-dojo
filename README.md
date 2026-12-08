@@ -2,9 +2,9 @@
 >
 > **UP主推荐**：如已安装本地 AI 工具（如 Codex / Claude Code / DeepSeek Harness / Antigravity 等），直接把本仓库地址交给本地 AI 自动完成部署与排错最省心。
 
-# <img src="docs/logo.svg" width="26" align="absmiddle" alt="魂天道场" /> 魂天道场 `v3.8.1`
+# <img src="docs/logo.svg" width="26" align="absmiddle" alt="魂天道场" /> 魂天道场教学版 `v3.8.1-teaching`
 
-本地日麻决策训练、1v3 人机对弈与雀魂/天凤赛后复盘工作台（基于 Mortal-S42）。
+基于 [iqichen 的魂天道场](https://github.com/iqichen/konten-dojo) 的教学 fork。保留上游的本地何切、1v3 对弈和赛后复盘，在作答后提供牌理、逐家读牌和点况对照。
 
 > **v3.8.1 更新摘要**：**操作分杠杆加权纯粹化 + 油猴脚本 `v3.0` 性能重构**——统一前后端恶手阈值（`Q_BAD_MIN = 1.00`），新增决策杠杆权重消除低信息量“明显跳过”对操作分的稀释并移除终局顺逆风加减分；油猴脚本升级至 **`v3.0`**（WS 热路径零拷贝、`lq.Wrapper`/RPC 类型缓存、面板事件全委托与模块化拆分）。
 
@@ -21,17 +21,17 @@
 
 - **CPU 版（无独显 / AMD 显卡通用）**
   ```powershell
-  git clone https://ghfast.top/https://github.com/iqichen/konten-dojo.git; cd konten-dojo; python -m venv .venv; ./.venv/Scripts/python.exe -m pip install https://ghfast.top/https://github.com/shinkuan/Akagi/releases/download/v0.1.1-libriichi/riichi-0.1.1-cp312-none-win_amd64.whl; ./.venv/Scripts/python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple; New-Item -ItemType Directory -Force weights | Out-Null; Invoke-WebRequest -Uri https://hf-mirror.com/haor/Mortal-S42/resolve/main/weights/s42-inference.pth -OutFile weights/s42-inference.pth
+  git clone https://ghfast.top/https://github.com/orleam46/konten-dojo.git; cd konten-dojo; python -m venv .venv; ./.venv/Scripts/python.exe -m pip install https://ghfast.top/https://github.com/shinkuan/Akagi/releases/download/v0.1.1-libriichi/riichi-0.1.1-cp312-none-win_amd64.whl; ./.venv/Scripts/python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple; New-Item -ItemType Directory -Force weights | Out-Null; Invoke-WebRequest -Uri https://hf-mirror.com/haor/Mortal-S42/resolve/main/weights/s42-inference.pth -OutFile weights/s42-inference.pth
   ```
 
 - **GPU 版（NVIDIA 独显 10× 加速；RTX 50 系可将 `cu128` 换为 `cu130`）**
   ```powershell
-  git clone https://ghfast.top/https://github.com/iqichen/konten-dojo.git; cd konten-dojo; python -m venv .venv; ./.venv/Scripts/python.exe -m pip install https://ghfast.top/https://github.com/shinkuan/Akagi/releases/download/v0.1.1-libriichi/riichi-0.1.1-cp312-none-win_amd64.whl; ./.venv/Scripts/python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple; ./.venv/Scripts/python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu128; New-Item -ItemType Directory -Force weights | Out-Null; Invoke-WebRequest -Uri https://hf-mirror.com/haor/Mortal-S42/resolve/main/weights/s42-inference.pth -OutFile weights/s42-inference.pth
+  git clone https://ghfast.top/https://github.com/orleam46/konten-dojo.git; cd konten-dojo; python -m venv .venv; ./.venv/Scripts/python.exe -m pip install https://ghfast.top/https://github.com/shinkuan/Akagi/releases/download/v0.1.1-libriichi/riichi-0.1.1-cp312-none-win_amd64.whl; ./.venv/Scripts/python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple; ./.venv/Scripts/python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu128; New-Item -ItemType Directory -Force weights | Out-Null; Invoke-WebRequest -Uri https://hf-mirror.com/haor/Mortal-S42/resolve/main/weights/s42-inference.pth -OutFile weights/s42-inference.pth
   ```
   *(默认全程走国内镜像：`ghfast.top` + 清华源 + `hf-mirror.com`；若使用 Python 3.11 请把命令中的 `cp312` 改为 `cp311`。如一键命令中途报错，建议改按 [**保姆级图文教程**](docs/GUIDE.md) 逐条运行，更容易定位具体卡在哪一步。)*
 
-### 2. 启动与自动更新
-- 双击 [`启动魂天道场.bat`](启动魂天道场.bat) 自动检查更新（断网 5 秒跳过，不阻塞启动）并打开 `http://127.0.0.1:8765`。
+### 2. 启动本地版本
+- 双击 [`启动魂天道场.bat`](启动魂天道场.bat) 加载本地模型并打开 `http://127.0.0.1:8765`。启动脚本已关闭自动更新。
 - 仓库自带桌面快捷方式图标 [`static/icon.ico`](static/icon.ico)；默认加载 `weights/s42-inference.pth`，可设环境变量 `MORTAL_DEVICE=cpu` 强制走 CPU。
 
 ### 3. 雀魂复盘油猴脚本（当前 `v2.9.1`，支持自动更新）
@@ -51,6 +51,9 @@
 - **场景与题型**：支持 **综合随机 / 牌效何切 / 鸣牌判断 / 立直抉择 / 无现避铳 / 南四决胜** 6 大场景，以及 **4 选 1 / 2 选 1 / 自由切** 3 种题型（自由切完全无选项提示）。
 - **推演与接管**：作答后展示 Mortal 排序、精确进张及蒙特卡洛残局推演（GPU 自动 80/100 盘、CPU 40/50 盘，前 20 盘渐进秒出），并支持一键发起 **500 盘精算**（CPU 为 200 盘）收窄误差带。右下角悬浮胶囊支持 **←（上一题） / 存局 / 接管 / 500盘精算 / 看暗牌 / 下一题 →**。
 - **段位评定**：收拢至顶部近 10 题凹槽色条胶囊（点击下拉展开五维细分），与全局共用 **雀杰以下 → 魂天·极** 实时段位体系（满 10 题解锁，近 50 题滑动窗口）。
+- **读牌与防守**　作答后点上家、对家或下家的读牌提示，可以查看判断依据并高亮对应的牌河与副露。悬停手牌或点选候选切牌，可以同时比较这张牌对三家的安全度。全局模式也支持这两种查看方式，触屏可用「查手牌」。
+- **点况比较**　在有攻防压力或进入末局的可比局面，程序交换自家与一名对手的局初点数，用 Mortal 重算同一巡，并列出两次首选。
+- **同手牌双题**　在何切的训练场景选择「点况双题」或「牌河双题」。点况题只换点数，比较 Mortal 在两个局面下的首选。牌河题只换上家的一张弃牌，比较两种切法的未见有效进张。两问使用相同手牌和选项，全部作答后才揭晓。点「存局」可把整组存入牌谱库，供重做和分享。
 
 ### 2. 全局（1v3 人机对弈）
 ![全局](docs/play.png)

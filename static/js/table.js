@@ -51,6 +51,171 @@ function showToast(msg) {
 
 function deaka(p) { return p && p.endsWith("r") ? p.slice(0, -1) : p; }
 
+function escapeHtmlText(value) {
+  return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+const reasonSourceHtml = '<p class="reason-source">推荐顺序来自 Mortal，牌理按本巡可见牌计算。</p>';
+
+function renderOptionReasoning(item, omittedLine, analysis) {
+  const reasons = Array.isArray(item.reasoning) ? item.reasoning : [];
+  const lines = [...new Set(reasons.filter(line => typeof line === "string" && line.trim() && line !== omittedLine))];
+  const shanten = item.shanten ?? analysis?.shanten;
+  const ukeire = item.ukeire ?? analysis?.ukeire;
+  const metric = Number.isInteger(shanten) && Number.isInteger(ukeire)
+    ? `<span class="uke-tag">${shanten === 0 ? "听牌" : shanten + " 向听"} · 未见${shanten === 0 ? "听张" : "进张"} ${ukeire} 枚</span>`
+    : "";
+  if (!lines.length && !metric) return "";
+  const list = lines.length ? `<ul>${lines.map(line => `<li>${escapeHtmlText(line)}</li>`).join("")}</ul>` : "";
+  return `<div class="option-reasoning"><b>${lines.length ? "牌理" : "牌效"}</b> ${metric}${list}</div>`;
+}
+
+const defenseViews = { pz: {}, "": {} };
+const seatNames = ["自家", "下家", "对家", "上家"];
+const defenseKinds = new Set(["genbutsu", "no_wait", "suji", "half_suji", "wall", "thin_wall", "honor", "unknown"]);
+function defenseId(mode, id) {
+  return mode ? mode + id[0].toUpperCase() + id.slice(1) : id;
+}
+
+function defensePai(pai) {
+  if (typeof pai !== "string") return "";
+  const key = deaka(pai);
+  return /^(?:[1-9][mps]|[ESWNPFC])$/.test(key) ? key : "";
+}
+
+function defensePaiName(key) {
+  return Z_CN[key] || key[0] + ({m: "万", p: "筒", s: "索"})[key[1]];
+}
+
+function scoreComparisonHtml(text) {
+  return typeof text === "string" && text.trim()
+    ? `<section class="choice-comparison"><b>点况比较</b><p>${escapeHtmlText(text)}</p></section>` : "";
+}
+
+function defenseCandidateLabel(mode, pai, text) {
+  const key = defensePai(pai);
+  const label = escapeHtmlText(text);
+  if (!key || !defenseViews[mode].profiles?.length) return label;
+  return `<button type="button" class="defense-candidate" title="查看对三家的安全度" data-defense-pai="${key}"
+    onkeydown="event.stopPropagation()" onmouseenter="previewDefenseTile('${mode}','${key}')" onmouseleave="previewDefenseTile('${mode}','')"
+    onfocus="previewDefenseTile('${mode}','${key}')" onblur="previewDefenseTile('${mode}','')"
+    onclick="selectDefenseTile('${mode}','${key}')">${label}</button>`;
+}
+
+function previewDefenseTile(mode, key) {
+  const view = defenseViews[mode];
+  if (!view.profiles?.length || view.preview === key) return;
+  view.preview = key;
+  paintDefenseReading(mode);
+}
+
+function selectDefenseTile(mode, key) {
+  const view = defenseViews[mode];
+  view.pai = key;
+  view.preview = "";
+  paintDefenseReading(mode);
+}
+
+function inspectDefenseSeat(mode, seat, fromTable = false) {
+  const panel = document.getElementById(defenseId(mode, "defensePanel"));
+  if (panel.hidden) return;
+  const view = defenseViews[mode];
+  view.seat = seat;
+  panel.open = true;
+  paintDefenseReading(mode);
+  if (fromTable) panel.scrollIntoView({block: "nearest"});
+}
+
+function syncDefenseReading(mode, board, initialPai = "") {
+  const panel = document.getElementById(defenseId(mode, "defensePanel"));
+  if (!panel) return;
+  const view = defenseViews[mode];
+  const profiles = Array.isArray(board?.defense_reading)
+    ? board.defense_reading.filter(p => p && Number.isInteger(p.seat) && p.seat >= 1 && p.seat <= 3) : [];
+  if (view.board !== board) {
+    view.preview = "";
+    if (mode === "pz" || !board) {
+      view.seat = 0;
+      view.pai = defensePai(initialPai);
+      panel.open = false;
+    }
+  }
+  view.board = board;
+  view.profiles = profiles;
+  panel.hidden = !profiles.length;
+  const keys = [...new Set((board?.human_hand || []).map(defensePai).filter(Boolean))];
+  if (!keys.includes(view.pai)) view.pai = "";
+  if (profiles.length) {
+    const body = panel.querySelector(".defense-body");
+    if (!body.querySelector("select")) {
+      body.innerHTML = `<label class="defense-picker">查手牌 <select onchange="selectDefenseTile('${mode}',this.value)"></select></label>
+        <div class="defense-rows">${[1,2,3].map(s => `<button type="button" data-seat="${s}" onclick="inspectDefenseSeat('${mode}',${s})"><b>${seatNames[s]}</b><span></span></button>`).join("")}</div>
+        <div class="defense-evidence-list" aria-live="polite"></div>`;
+    }
+    const select = body.querySelector("select");
+    if (select.dataset.keys !== keys.join(",")) {
+      select.innerHTML = '<option value="">查看三家画像</option>' + keys.map(k => `<option value="${k}">${defensePaiName(k)}</option>`).join("");
+      select.dataset.keys = keys.join(",");
+    }
+  }
+  paintDefenseReading(mode);
+}
+
+function paintDefenseReading(mode) {
+  const id = key => document.getElementById(defenseId(mode, key));
+  const panel = id("defensePanel");
+  if (!panel) return;
+  const view = defenseViews[mode];
+  const profiles = view.profiles || [];
+  const pai = view.preview || view.pai;
+  const active = panel.open && profiles.find(p => p.seat === view.seat);
+  for (const s of [1,2,3]) {
+    const profile = profiles.find(p => p.seat === s);
+    const chip = id("defenseSeat" + s);
+    const row = panel.querySelector(`[data-seat="${s}"]`);
+    if (chip) chip.hidden = !profile;
+    if (row) row.hidden = !profile;
+    const tile = pai && profile?.tiles?.[pai];
+    const isActive = active?.seat === s;
+    if (profile) {
+      const kind = defenseKinds.has(tile?.kind) ? tile.kind : "unknown";
+      const entry = tile ? `${defensePaiName(pai)} · ${tile.label}` : profile.summary;
+      if (chip) {
+        chip.querySelector("span").textContent = `${seatNames[s]} · ${profile.summary}`;
+        const short = chip.querySelector("small");
+        short.textContent = tile ? entry : "";
+        short.hidden = !tile;
+        chip.title = `${entry}。查看${seatNames[s]}的公开依据`;
+        chip.dataset.kind = tile ? kind : "";
+        chip.setAttribute("aria-pressed", String(isActive));
+      }
+      row.querySelector("span").textContent = tile ? tile.label : profile.summary;
+      row.title = entry;
+      row.dataset.kind = tile ? kind : "";
+      row.setAttribute("aria-pressed", String(isActive));
+    }
+    const evidenceIndices = isActive && Array.isArray(active.river_indices) ? active.river_indices : [];
+    id("river"+s)?.querySelectorAll(".river-row > .tile").forEach((el,i) => el.classList.toggle("defense-evidence", evidenceIndices.includes(i)));
+    const meldIndices = isActive && Array.isArray(active.meld_indices) ? active.meld_indices : [];
+    Array.from(id("melds"+s)?.children || []).forEach((el,i) => el.classList.toggle("defense-evidence", meldIndices.includes(i)));
+  }
+  id("humanHand")?.querySelectorAll(".tile[data-tile-key]").forEach(el => {
+    const key = el.dataset.tileKey;
+    const kind = active?.tiles?.[key]?.kind;
+    el.dataset.defenseKind = defenseKinds.has(kind) ? kind : "";
+    el.dataset.defenseLabel = active?.tiles?.[key]?.label || "";
+    el.classList.toggle("defense-inspected", !!pai && pai === key);
+  });
+  if (!profiles.length) return;
+  panel.querySelector("select").value = pai || "";
+  const evidence = panel.querySelector(".defense-evidence-list");
+  const notes = Array.isArray(active?.evidence) ? active.evidence.filter(t => typeof t === "string") : [];
+  const tile = active?.tiles?.[pai];
+  const detail = tile ? `<p><b>${defensePaiName(pai)} · ${escapeHtmlText(tile.label)}</b>　${escapeHtmlText(tile.detail)}</p>` : "";
+  const html = active ? `${detail}<b>${seatNames[active.seat]} · ${escapeHtmlText(active.summary)}</b><ul>${notes.map(t => `<li>${escapeHtmlText(t)}</li>`).join("")}</ul>` : "";
+  if (evidence.innerHTML !== html) evidence.innerHTML = html;
+}
+
 function tileHtmlForBoard(pai, doraTiles, size="sm", extraCls="", onClickJs="", skipDoraGlow=false) {
   if (!pai) return "";
   const isRed = pai.endsWith("r");
@@ -69,8 +234,10 @@ function initHandHoverHighlight(handId, viewId) {
   const viewEl = document.getElementById(viewId);
   if (!handEl || !viewEl) return;
   let activeTile = null;
+  const mode = handId === "pzHumanHand" ? "pz" : "";
   const clear = () => {
     activeTile = null;
+    previewDefenseTile(mode, "");
     viewEl.querySelectorAll(".tile.same-hi").forEach(el => el.classList.remove("same-hi"));
   };
   handEl.addEventListener("mouseover", (e) => {
@@ -79,11 +246,16 @@ function initHandHoverHighlight(handId, viewId) {
     clear();
     activeTile = tile;
     const key = tile.dataset.tileKey;
+    previewDefenseTile(mode, key);
     viewEl.querySelectorAll(
       `.river-box .tile[data-tile-key="${key}"], .melds-wrap .tile[data-tile-key="${key}"], .side-melds .tile[data-tile-key="${key}"], .corner-dora .tile[data-tile-key="${key}"]`
     ).forEach(el => el.classList.add("same-hi"));
   });
   handEl.addEventListener("mouseleave", clear);
+  if (mode === "pz") handEl.addEventListener("click", e => {
+    const tile = e.target.closest(".tile[data-tile-key]");
+    if (tile && pzRevealed) selectDefenseTile(mode, tile.dataset.tileKey);
+  });
 }
 
 function actionSealMeta(kind) {
@@ -244,7 +416,11 @@ function renderSharedTable(prefix, board, shanten, waits, atFuriten, canWin = fa
       const diffCol = diff > 0 ? "#86efac" : (diff < 0 ? "#fca5a5" : "#9ec4b6");
       const chipCls = "seat-chip" + (isRiichi ? " riichi-on" : "") + (board.last_actor === s ? " active-turn" : "");
       const rTxt = isRiichi ? ` <span style="color:#fde68a;font-weight:700;">· 立直</span>` : "";
-      document.getElementById(id("seatInfo") + s).innerHTML = `<div class="${chipCls}" title="${board.names[s]} · ${board.scores[s]}点"><span>${seatRanks[s]}位</span> <span style="color:${diffCol};font-weight:700;">${diffTxt}</span>${rTxt}</div>`;
+      const contents = `<span>${seatRanks[s]}位</span> <span style="color:${diffCol};font-weight:700;">${diffTxt}</span>${rTxt}`;
+      const readable = (!prefix || pzRevealed) && Array.isArray(board.defense_reading) && board.defense_reading.some(p => p?.seat === s);
+      document.getElementById(id("seatInfo") + s).innerHTML = readable
+        ? `<button type="button" class="${chipCls}" aria-label="查看${seatNames[s]}读牌依据" onkeydown="event.stopPropagation()" onclick="inspectDefenseSeat('${prefix}',${s},true)">${contents}</button>`
+        : `<div class="${chipCls}" title="${escapeHtmlText(board.names[s]).replace(/"/g, "&quot;")} · ${board.scores[s]}点">${contents}</div>`;
     }
 
     // Melds
@@ -454,6 +630,9 @@ function mountTableStage(wrapId, prefix = "") {
   const liveInit = isPz ? "--" : "70";
   const actionCls = isPz ? "pz-action-bar" : "action-bar";
   const bottomCls = isPz ? "bottom-zone pz-bottom" : "bottom-zone";
+  const seatInfo = s => `<div class="opponent-info"><div id="${id("seatInfo"+s)}"></div>
+    <button class="defense-seat" id="${id("defenseSeat"+s)}" type="button" hidden
+      aria-controls="${id("defensePanel")}" onkeydown="event.stopPropagation()" onclick="inspectDefenseSeat('${prefix}',${s},true)"><span></span><small hidden></small></button></div>`;
 
   wrap.innerHTML = `
     <div class="table-stage">
@@ -463,13 +642,13 @@ function mountTableStage(wrapId, prefix = "") {
       <div class="opp-top-wrap">
         <div class="opp-top-center">
           <div id="${id("oppBacks2")}" class="opp-top-hand"></div>
-          <div id="${id("seatInfo2")}"></div>
+          ${seatInfo(2)}
         </div>
         <div id="${id("melds2")}" class="melds-wrap"></div>
       </div>
       <div class="opp-left-wrap">
         <div class="opp-side-center">
-          <div id="${id("seatInfo3")}"></div>
+          ${seatInfo(3)}
           <div id="${id("oppBacks3")}" class="opp-side-hand"></div>
         </div>
         <div id="${id("melds3")}" class="side-melds"></div>
@@ -478,7 +657,7 @@ function mountTableStage(wrapId, prefix = "") {
         <div id="${id("melds1")}" class="side-melds"></div>
         <div class="opp-side-center">
           <div id="${id("oppBacks1")}" class="opp-side-hand"></div>
-          <div id="${id("seatInfo1")}"></div>
+          ${seatInfo(1)}
         </div>
       </div>
 

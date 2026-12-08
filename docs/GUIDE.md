@@ -38,9 +38,9 @@
 
 **① 下载魂天道场代码（约 5 秒，默认走国内加速镜像）**
 ```powershell
-git clone https://ghfast.top/https://github.com/iqichen/konten-dojo.git; cd konten-dojo
+git clone https://ghfast.top/https://github.com/orleam46/konten-dojo.git; cd konten-dojo
 ```
-*(若已开代理或处于海外，也可直接用原站：`git clone https://github.com/iqichen/konten-dojo.git; cd konten-dojo`)*
+*(若已开代理或处于海外，也可直接用原站：`git clone https://github.com/orleam46/konten-dojo.git; cd konten-dojo`)*
 
 **② 创建独立运行环境（约 5 秒）**
 ```powershell
@@ -82,10 +82,10 @@ python -m venv .venv
 
 1. 上面全部跑完没有红字报错后，关掉 PowerShell 窗口。
 2. 打开 `konten-dojo` 文件夹，双击里面的 **`启动魂天道场.bat`**。
-3. 黑框会显示「正在检查更新 → 正在加载模型」，等 **5-10 秒**，浏览器就会**自动弹出魂天道场页面**！
+3. 窗口会显示模型加载进度，就绪后会自动打开魂天道场页面。
 
 > 💡 **小贴士**：
-> - 以后每次玩直接双击 **`启动魂天道场.bat`** 就行，启动时还会**自动更新到最新版**。
+> - 以后每次玩直接双击 **`启动魂天道场.bat`** 即可。启动脚本已关闭自动更新。
 > - 想放到桌面：右键 `启动魂天道场.bat` → 发送到桌面快捷方式；还可以右键桌面快捷方式 → 属性 → 更改图标，选中文件夹里的 `static/icon.ico`，桌面就会变成酷炫的金色「王」字牌图标！
 
 ---

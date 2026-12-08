@@ -156,6 +156,7 @@ function _buildUnifiedBaseSnapshot(board, meta) {
     model: meta.model,
     round: {
       label: board.round_label,
+      game_mode: board.game_mode || meta.replay?.game_mode,
       honba: board.honba,
       kyotaku: board.kyotaku,
       turn: meta.turn,
@@ -178,6 +179,7 @@ function _buildUnifiedBaseSnapshot(board, meta) {
       at_furiten: !!meta.at_furiten,
     },
     players: _buildPlayersSummary(board),
+    defense_reading: board.defense_reading,
     hidden_hands: meta.hidden_hands || null,
     replay: meta.replay || null,
   };
@@ -193,10 +195,21 @@ function buildCurrentExportPayload() {
 
   if (activeTab === "puzzle") {
     if (!pzData) return null;
+    if (pzData.mode === "pair") {
+      const {id, kind, choices, rounds, summary} = pzData;
+      const board = rounds[0].board;
+      const stage = pairStageLabels[kind];
+      const round = {label: board.round_label, turn: board.discards[0].length + 1};
+      return {
+        filename: `${tsFile}_${stage}_${round.label}.json`,
+        payload: {schema: "konten-dojo-pair-v1", mode: "pair", stage, round, exported_at: tsDisplay,
+          pair: {id, kind, choices, rounds, summary}},
+      };
+    }
     const b = pzData.board;
     const letterByAction = {};
     for (const o of pzData.options || []) letterByAction[o.action_idx] = o.letter;
-    const pickedBestObj = pzBestPick ? (pzData.options || []).find(o => o.letter === pzBestPick) : null;
+    const pickedBestObj = getPickedOptionObj();
     const pickedWorstObj = pzWorstPick ? (pzData.options || []).find(o => o.letter === pzWorstPick) : null;
 
     payload = _buildUnifiedBaseSnapshot(b, {
@@ -213,9 +226,11 @@ function buildCurrentExportPayload() {
     payload.mode = pzData.mode || (isBestWorstPuzzle() ? "best_worst" : "single");
     payload.stage = pzData.stage_cn;
     payload.stage_key = pzData.stage;
-    payload.mortal_options = (pzData.ranked || []).map(item => {
+    payload.score_comparison = pzData.score_comparison;
+    const exportOption = item => {
       const an = pzData.analysis ? pzData.analysis[String(item.action_idx)] : null;
       const o = {
+        action_idx: item.action_idx,
         letter: letterByAction[item.action_idx] || null,
         label: item.label,
         pai: item.pai || (item.mjai && item.mjai.pai) || null,
@@ -226,6 +241,14 @@ function buildCurrentExportPayload() {
         q_diff: item.q_diff,
         is_best: !!item.is_best,
         is_worst: !!item.is_worst,
+        consumed: item.consumed,
+        reasoning: item.reasoning,
+        score_note: item.score_note,
+        comparison: item.comparison,
+        shanten: item.shanten,
+        ukeire: item.ukeire,
+        ukeire_kinds: item.ukeire_kinds,
+        tiles: item.tiles,
       };
       if (an) {
         o.intent = {
@@ -241,12 +264,14 @@ function buildCurrentExportPayload() {
           shanten: an.shanten,
           ukeire: an.ukeire,
         };
-      } else if (item.ukeire !== undefined) {
-        o.shanten = item.shanten;
-        o.ukeire = item.ukeire;
       }
       return o;
-    });
+    };
+    payload.mortal_options = (pzData.ranked || []).map(exportOption);
+    if (isFreePuzzle()) {
+      const topIds = new Set(payload.mortal_options.map(o => o.action_idx));
+      payload.mortal_other_legal = (pzData.all_legal || []).filter(o => !topIds.has(o.action_idx)).map(exportOption);
+    }
     if (isBestWorstPuzzle()) {
       payload.user_choice = pzRevealed && pickedBestObj
         ? {
@@ -257,7 +282,7 @@ function buildCurrentExportPayload() {
         : null;
     } else {
       payload.user_choice = pzRevealed && pickedBestObj
-        ? { letter: pickedBestObj.letter, label: pickedBestObj.label, is_best: !!pickedBestObj.is_best }
+        ? { action_idx: pickedBestObj.action_idx, letter: pickedBestObj.letter || null, label: pickedBestObj.label, is_best: !!pickedBestObj.is_best }
         : null;
     }
     filename = `${tsFile}_${pzData.stage_cn || "考题"}_${b.round_label}_第${pzData.turn}巡.json`;
@@ -277,6 +302,7 @@ function buildCurrentExportPayload() {
     });
     payload.game_mode = gState.game_mode === "4p-red-half" ? "南风场 (半庄)" : "东风场";
     payload.mortal_hint = gState.hint && gState.hint.available ? gState.hint.top : null;
+    payload.score_comparison = gState.hint?.score_comparison;
     filename = `${tsFile}_${gState.round_label}_第${turnNum}巡_${gState.scores ? gState.scores[0] + "点" : "实战"}.json`;
   }
   return { payload, filename };
@@ -288,8 +314,10 @@ function exportCurrentJson() {
     alert("牌局尚未加载完成，请稍候再导出。");
     return;
   }
-  const { payload, filename } = built;
+  downloadReplayJson(built.payload, built.filename);
+}
 
+function downloadReplayJson(payload, filename) {
   const jsonStr = JSON.stringify(payload, null, 2);
   const blob = new Blob([jsonStr], { type: "application/json;charset=utf-8" });
   const url = URL.createObjectURL(blob);
@@ -299,7 +327,8 @@ function exportCurrentJson() {
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  // Give the browser time to claim the blob for an asynchronous download.
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
   showToast(`已导出：${filename}`);
 }
 
@@ -337,6 +366,8 @@ function _boardFromImportedJson(data) {
   if (hasDrawn) hand.push(s.drawn_tile);
   return {
     round_label: r.label || "东1局",
+    game_mode: r.game_mode || data.replay?.game_mode,
+    defense_reading: Array.isArray(data.defense_reading) && data.defense_reading.length === 3 ? data.defense_reading : undefined,
     honba: r.honba || 0,
     kyotaku: r.kyotaku || 0,
     live_left: r.live_left !== undefined ? r.live_left : 0,
@@ -394,10 +425,49 @@ async function takeOverPuzzleInPlay() {
   }
 }
 
+async function fillImportedPuzzleReasoning(puzzle, knownScores) {
+  const options = puzzle.all_legal || puzzle.ranked;
+  const needsReading = !puzzle.board.defense_reading;
+  if (!needsReading && options.every(o => Array.isArray(o.reasoning))) return;
+  try {
+    const board = {...puzzle.board, scores: knownScores ? puzzle.board.scores : []};
+    const res = await fetch("/api/puzzle_reasoning", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ board, options }),
+    });
+    if (!res.ok) return;
+    const result = await res.json();
+    if (needsReading) puzzle.board.defense_reading = result.defense_reading;
+    const byId = new Map(result.options.map(o => [o.action_idx, o]));
+    for (const option of options) {
+      const detail = byId.get(option.action_idx);
+      if (!detail) continue;
+      if (Array.isArray(option.reasoning)) {
+        if (needsReading) {
+          // Retain the original legal post-call continuation, which legacy snapshots cannot replay.
+          option.reasoning = option.reasoning.filter(line => typeof line === "string" && !line.endsWith("对列出的立直家可以安全切出。"));
+          if (detail.score_note && !option.reasoning.includes(detail.score_note)) option.reasoning.push(detail.score_note);
+          option.score_note = detail.score_note;
+        }
+        continue;
+      }
+      for (const key of ["reasoning", "comparison", "shanten", "ukeire", "ukeire_kinds", "tiles", "score_note"]) {
+        if (detail[key] !== undefined) option[key] = detail[key];
+      }
+    }
+    if (pzData === puzzle && pzRevealed) renderPuzzle();
+  } catch (e) {
+    console.warn("补算导入题牌理失败", e);
+  }
+}
+
 async function applyImportedJson(data, targetTab = null) {
   if (!data || typeof data !== "object") throw new Error("无效的牌局 JSON 数据");
+  if (data.mode === "pair" && data.schema !== "konten-dojo-pair-v1") throw new Error("无法识别双题存档格式");
 
-  const resolvedTab = targetTab || (
+  const importedPair = data.mode === "pair" ? preparePuzzlePair(data.pair, data.pair?.kind) : null;
+  const resolvedTab = targetTab || (importedPair ? "puzzle" :
     activeTab === "play"
       ? "play"
       : (activeTab === "puzzle"
@@ -415,31 +485,51 @@ async function applyImportedJson(data, targetTab = null) {
   }
 
   // Target tab is "puzzle" (何切)
-  if (activeTab !== "puzzle") switchTab("puzzle");
+  if (activeTab !== "puzzle" || document.getElementById("modeSeg")?.dataset.idx !== "0") switchTab("puzzle");
+  cancelPuzzleRequest();
   syncCurrentPuzzleHistory();
   stopPuzzlePoll();
   if (typeof stopDeepRolloutPoll === "function") stopDeepRolloutPoll(true);
+  if (importedPair) {
+    if (msJob) exitMajsoulQueue(true);
+    importedPair.trainingStage = "pair_" + importedPair.kind;
+    importedPair.trainingChoices = pzNumChoices;
+    pzData = importedPair;
+    resetPuzzlePicks();
+    pushPuzzleToHistory();
+    renderPuzzle();
+    showToast(`已导入${pairStageLabels[importedPair.kind]}，请从局面 A 作答。`);
+    return;
+  }
   if (Array.isArray(data.mortal_options) && data.mortal_options.length > 0) {
     const board = _boardFromImportedJson(data);
     const rawOpts = data.mortal_options;
     const letters = ["A", "B", "C", "D", "E", "F"];
-    const isBW = data.mode === "best_worst" || rawOpts.length === 6;
+    const freeMode = data.mode === "free" && Array.isArray(data.mortal_other_legal);
+    const isBW = data.mode === "best_worst" || (!data.mode && rawOpts.length === 6);
     const restoredAnalysis = {};
     let hasRestoredAnalysis = false;
     const maxQ = Math.max(...rawOpts.map(o => o.q));
     const minQ = Math.min(...rawOpts.map(o => o.q));
-    const ranked = rawOpts.map((o, idx) => {
+    const restoreOption = (o, idx) => {
+      const actionIdx = Number.isSafeInteger(o.action_idx) ? o.action_idx : idx;
       if (o.intent) {
-        restoredAnalysis[String(idx)] = { action_idx: idx, ...o.intent };
+        restoredAnalysis[String(actionIdx)] = { action_idx: actionIdx, ...o.intent };
         hasRestoredAnalysis = true;
       }
       return {
         rank: idx + 1,
-        action_idx: idx,
+        action_idx: actionIdx,
         letter: o.letter || letters[idx] || String(idx + 1),
         label: o.label || "",
         pai: o.pai || null,
         mjai_type: o.mjai_type || (o.pai ? "dahai" : "none"),
+        consumed: o.consumed,
+        reasoning: Array.isArray(o.reasoning) ? o.reasoning : undefined,
+        score_note: o.score_note,
+        comparison: o.comparison,
+        ukeire_kinds: o.ukeire_kinds,
+        tiles: Array.isArray(o.tiles) ? o.tiles : undefined,
         q: o.q,
         rel_prob: o.rel_prob,
         raw_prob: o.raw_prob,
@@ -449,27 +539,31 @@ async function applyImportedJson(data, targetTab = null) {
         shanten: o.shanten !== undefined ? o.shanten : (o.intent ? o.intent.shanten : undefined),
         ukeire: o.ukeire !== undefined ? o.ukeire : (o.intent ? o.intent.ukeire : undefined),
       };
-    });
+    };
+    const ranked = rawOpts.map(restoreOption);
+    const allLegal = freeMode ? ranked.concat(data.mortal_other_legal.map(restoreOption)) : undefined;
     const options = ranked.slice().sort((a, b) => String(a.letter).localeCompare(String(b.letter)));
     const stageKey = data.stage_key || (String(data.stage || "").includes("序") || String(data.stage || "").includes("前") ? "early" : (String(data.stage || "").includes("终") || String(data.stage || "").includes("后") ? "late" : "mid"));
 
     pzData = {
       _imported: true,
-      mode: isBW ? "best_worst" : "single",
+      mode: freeMode ? "free" : (isBW ? "best_worst" : "single"),
       imported_prev_choice: data.user_choice || null,
       puzzle_id: null,
       stage: stageKey,
       stage_cn: data.stage || "复刻题",
       turn: (data.round && data.round.turn) || 0,
-      num_choices: options.length,
+      num_choices: freeMode ? 0 : options.length,
       shanten: (data.self && data.self.shanten !== undefined) ? data.self.shanten : 0,
       waits: (data.self && data.self.waits) || [],
       at_furiten: !!(data.self && data.self.at_furiten),
       board,
+      score_comparison: typeof data.score_comparison === "string" ? data.score_comparison : null,
       hidden_hands: data.hidden_hands || null,
       replay: data.replay || null,
       options,
       ranked,
+      all_legal: allLegal,
       model_tag: data.model || modelTagStr,
       analysis_status: hasRestoredAnalysis ? "ready" : "none",
       analysis: hasRestoredAnalysis ? restoredAnalysis : null,
@@ -477,6 +571,11 @@ async function applyImportedJson(data, targetTab = null) {
     resetPuzzlePicks();
     pushPuzzleToHistory();
     renderPuzzle();
+    if (board.human_hand.length && Array.isArray(data.round?.dora_markers)
+        && Array.isArray(data.players) && data.players.length === 4
+        && data.players.every(p => Array.isArray(p?.melds) && Array.isArray(p.discards))) {
+      void fillImportedPuzzleReasoning(pzData, data.players.every(p => Number.isFinite(p.score)));
+    }
     showToast(`已导入何切：${board.round_label} 第 ${pzData.turn} 巡`);
     return;
   }
@@ -548,6 +647,10 @@ window.addEventListener("drop", async (e) => {
 
 
 document.addEventListener("keydown", (e) => {
+  if (e.repeat || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey
+      || e.target.closest?.("input, textarea, select, [contenteditable=true]")) return;
+  if ((e.key === " " || e.key === "Enter") && e.target.closest?.("button, details summary")) return;
+  if (document.getElementById("modeSeg")?.dataset.idx === "2") return;
   if (activeTab === "play") {
     if (e.key === "Escape" && gState && !busy && !gState.waiting_for_bots && !gState.pending_round_summary && !gState.game_over) {
       const passAct = (gState.legal_actions || []).find(a => a.kind === "pass");
@@ -558,7 +661,7 @@ document.addEventListener("keydown", (e) => {
     }
     return;
   }
-  if (activeTab !== "puzzle" || !pzData) return;
+  if (activeTab !== "puzzle" || pzLoading || !pzData) return;
   const k = e.key.toUpperCase();
   if (!pzRevealed) {
     if (isFreePuzzle()) return;
@@ -756,6 +859,7 @@ function reloadMajsoulPlayTurn(wallMode) {
 }
 
 async function startMajsoulMistakeJob(job) {
+  cancelPuzzleRequest();
   msJob = job;
   msJobIdx = 0;
   msPrewarmed = null;
