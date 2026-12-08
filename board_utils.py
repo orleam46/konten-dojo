@@ -342,6 +342,28 @@ def rotate_kyoku_state(snap: Dict[str, Any], pov_seat: int) -> Dict[str, Any]:
     }
 
 
+def riichi_safe_tiles(board: dict, kyoku_events=(), pov_seat: int = 0, *, reading=None) -> List[dict]:
+    """Return hand tiles confirmed safe against each riichi player on this turn."""
+    from defense_reading import CONFIRMED_SAFE_KINDS, build_defense_reading
+
+    if reading is None:
+        reading = build_defense_reading(board, kyoku_events, pov_seat)
+    hand = {}
+    for pai in board["human_hand"]:
+        hand.setdefault(mjai_to_deaka(pai), pai)
+    safe = []
+    for opponent in reading:
+        seat = opponent["seat"]
+        if board["riichi_declared"][seat]:
+            safe.append({
+                "seat": seat,
+                "label": ["自家", "下家", "对家", "上家"][seat],
+                "wind": board["seat_winds"][seat],
+                "safe_tiles": [p for base, p in hand.items() if opponent["tiles"][base]["kind"] in CONFIRMED_SAFE_KINDS],
+            })
+    return safe
+
+
 def luck_tag_for(sc: int) -> str:
     if sc >= 90:
         return "天选"

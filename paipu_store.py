@@ -158,7 +158,7 @@ def save_dojo_snapshot(payload: dict, category: str) -> dict:
     cat = "puzzle" if category == "puzzle" else "play"
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     rd_lbl = (payload.get("round") or {}).get("label") or "东1局"
-    turn = (payload.get("round") or {}).get("turn") or 0
+    turn = int((payload.get("round") or {}).get("turn") or 0)
     if cat == "puzzle":
         stage = payload.get("stage") or "一念之间"
         fname = f"{ts}_{_safe_name(stage, 10)}_{_safe_name(rd_lbl, 8)}_第{turn}巡.json"
@@ -177,6 +177,9 @@ def save_dojo_snapshot(payload: dict, category: str) -> dict:
 
     with _lock:
         entries = _load_index_unlocked()
+        if (REPLAYS_DIR / rel_path).exists():
+            fname = f"{Path(fname).stem}_{entry_id}.json"
+            rel_path = f"{sub_name}/{fname}"
         (REPLAYS_DIR / rel_path).write_text(
             json.dumps(payload, ensure_ascii=False, indent=2),
             encoding="utf-8",
@@ -191,6 +194,8 @@ def save_dojo_snapshot(payload: dict, category: str) -> dict:
             "title": title,
             "subtitle": subtitle,
         }
+        if cat == "puzzle" and payload.get("mode") == "pair":
+            entry["puzzle_mode"] = "pair"
         entries.insert(0, entry)
         _save_index_unlocked(entries)
     return entry

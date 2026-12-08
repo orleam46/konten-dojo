@@ -14,13 +14,13 @@ import urllib.parse
 import urllib.request
 import uuid
 import webbrowser
-from typing import Dict, List, Optional
+from typing import Dict, List, Literal, Optional
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 import riichienv
 
 from board_utils import (
@@ -35,10 +35,16 @@ from board_utils import (
     extract_hidden_hands,
     find_legal_idx,
     reconstruct_kyoku_state,
+    riichi_safe_tiles,
     rotate_kyoku_state,
     sort_tile_key,
 )
 from intent_analyzer import compute_discard_ukeire, count_visible_tiles
+from defense_reading import build_defense_reading
+from option_reasoning import add_option_reasoning, archived_puzzle_evidence
+from river_pairs import build_river_pair
+from score_pairs import build_score_pair
+from score_reasoning import score_comparison
 from mortal_engine import (
     DIFFICULTY_PRESETS,
     MortalModel,
@@ -59,7 +65,7 @@ from review_paipu import evaluate_all_seats, load_paipu_bytes, round_label
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
-APP_VERSION = "3.8.1"
+APP_VERSION = "3.8.1-teaching"
 
 
 def _normalize_diffs(diffs: List[str]) -> List[str]:
@@ -578,7 +584,8 @@ class GameSession:
                 top = []
                 if legal_h:
                     idx0 = riichienv_action_to_mortal_idx(legal_h[0])
-                    top = [{"idx": idx0, "label": action_idx_to_label(idx0, self.states[h]), "q": 0.0, "prob": 100.0}]
+                    top = [{"idx": idx0, "label": action_idx_to_label(idx0, self.states[h]), "q": 0.0,
+                            "prob": 100.0, "reasoning": ["本巡只有这一项合法动作。"]}]
                 self.last_hint = {
                     "available": True,
                     "model_tag": self.model.tag,
@@ -588,20 +595,23 @@ class GameSession:
                 return self.last_hint
             res = self.model.evaluate_state(self.states[h], h, "konten")
             cands = res.get("candidates") or res["top"]
+            kyoku_slice = self.env.mjai_log[self.kyoku_start_idx:]
             if any(c.get("mjai", {}).get("type") == "reach" for c in cands):
-                kyoku_slice = self.env.mjai_log[self.kyoku_start_idx :]
-                expanded = get_puzzle_bank()._expand_riichi_candidates(cands, self.env, kyoku_slice, h)
-                top = [
-                    {"idx": c["idx"], "label": c["label"], "q": c["q"], "prob": c["prob"]}
-                    for c in expanded[:5]
-                ]
-            else:
-                top = res["top"]
+                cands = get_puzzle_bank()._expand_riichi_candidates(cands, self.env, kyoku_slice, h)
+            top = []
+            for c in cands[:5]:
+                mjai = c["mjai"]
+                top.append({**c, "action_idx": c["idx"], "mjai_type": mjai["type"],
+                            "pai": mjai.get("pai"), "consumed": mjai.get("consumed", [])})
+            board = rotate_kyoku_state(reconstruct_kyoku_state(kyoku_slice), h)
+            board["game_mode"] = self.game_mode
+            board["defense_reading"] = add_option_reasoning(board, top, kyoku_slice, h, self.env)
             self.last_hint = {
                 "available": True,
                 "model_tag": self.model.tag,
                 "shanten": cur_sh,
                 "top": top,
+                "score_comparison": score_comparison(board, top, kyoku_slice, h, self.model),
             }
             return self.last_hint
 
@@ -675,32 +685,8 @@ class GameSession:
                         pass
 
         # 3) Exact genbutsu (现物) against any riichi opponents
-        riichi_safe = []
-        for ui_s in (1, 2, 3):
-            eng_s = order[ui_s]
-            if not snap["riichi_declared"][eng_s]:
-                continue
-            gen_set = {mjai_to_deaka(d["pai"]) for d in snap["discards"][eng_s]}
-            seen_r = False
-            for ev in kyoku_evs:
-                et = ev.get("type")
-                if et == "reach" and ev.get("actor") == eng_s:
-                    seen_r = True
-                elif seen_r and et == "dahai":
-                    gen_set.add(mjai_to_deaka(ev["pai"]))
-            safe_in_hand = []
-            added_d = set()
-            for p in human_hand:
-                dp = mjai_to_deaka(p)
-                if dp in gen_set and dp not in added_d:
-                    safe_in_hand.append(p)
-                    added_d.add(dp)
-            riichi_safe.append({
-                "seat": ui_s,
-                "label": ["自家", "下家", "对家", "上家"][ui_s],
-                "wind": rot["seat_winds"][ui_s],
-                "safe_tiles": safe_in_hand,
-            })
+        reading = build_defense_reading(rot, kyoku_evs, h)
+        riichi_safe = riichi_safe_tiles(rot, reading=reading)
 
         game_over_info = None
         if self.env.done():
@@ -762,6 +748,7 @@ class GameSession:
             "wait_counts": wait_counts,
             "ukeire_map": ukeire_map,
             "riichi_safe": riichi_safe,
+            "defense_reading": reading,
             "live_eval": live_eval,
             "at_furiten": bool(self.states[h].at_furiten),
             "pending_round_summary": self.pending_round_summary,
@@ -924,6 +911,15 @@ class DiffReq(BaseModel):
 class PuzzleReq(BaseModel):
     stage: str = "all"
     num_choices: int = 4
+
+
+class PuzzlePairReq(BaseModel):
+    kind: Literal["score", "river"]
+
+
+class PuzzleReasoningReq(BaseModel):
+    board: dict
+    options: List[dict] = Field(min_length=1, max_length=64)
 
 
 class ImportGameReq(BaseModel):
@@ -1098,6 +1094,16 @@ def api_puzzle_analysis(puzzle_id: str):
     return get_puzzle_bank().get_analysis(puzzle_id)
 
 
+@app.post("/api/puzzle_pair")
+def api_puzzle_pair(req: PuzzlePairReq):
+    try:
+        if req.kind == "river":
+            return build_river_pair()
+        return build_score_pair(get_puzzle_bank())
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=503, detail="当前无法生成可对照的双题，请重试。") from exc
+
+
 @app.post("/api/puzzle_deep_analysis")
 def api_puzzle_deep_analysis(req: DeepAnalysisReq):
     try:
@@ -1114,6 +1120,14 @@ def api_puzzle_deep_analysis(req: DeepAnalysisReq):
 @app.post("/api/puzzle_cancel_analysis")
 def api_puzzle_cancel_analysis():
     return get_puzzle_bank().cancel_active_analysis()
+
+
+@app.post("/api/puzzle_reasoning")
+def api_puzzle_reasoning(req: PuzzleReasoningReq):
+    try:
+        return archived_puzzle_evidence(req.board, req.options)
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
+        raise HTTPException(status_code=422, detail="存局牌面或选项不完整，无法还原牌理") from exc
 
 
 @app.post("/api/import_game")

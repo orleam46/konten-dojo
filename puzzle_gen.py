@@ -19,7 +19,9 @@ from board_utils import (
     replay_env_to_steps,
     rotate_kyoku_state,
 )
-from intent_analyzer import analyze_puzzle_options, compute_discard_ukeire, count_visible_tiles
+from intent_analyzer import analyze_puzzle_options
+from option_reasoning import add_option_reasoning
+from score_reasoning import score_comparison
 from mortal_engine import (
     DISP_TEMP,
     MortalModel,
@@ -771,7 +773,6 @@ class PuzzleBank:
         rel_probs = self._calc_rel_probs(cands)
         max_q = max(c["q"] for c in all_cands)
         n_rollouts = self._rollouts_for_choices(num_choices)
-        vis_counts = count_visible_tiles(board)
 
         def _build_opt(c: dict, rank_idx: int, rel_p: float) -> dict:
             m = c["mjai"]
@@ -779,7 +780,6 @@ class PuzzleBank:
             pai = m.get("pai") if mtype in ("dahai", "reach", "pon", "chi", "daiminkan", "kakan") else (
                 m.get("consumed", [None])[0] if mtype == "ankan" else None
             )
-            uke = compute_discard_ukeire(board, pai, visible=vis_counts) if (mtype in ("dahai", "reach") and pai) else {}
             return {
                 "rank": rank_idx + 1,
                 "action_idx": c["idx"],
@@ -792,12 +792,20 @@ class PuzzleBank:
                 "raw_prob": c["prob"],
                 "q_diff": round(c["q"] - max_q, 2),
                 "is_best": (max_q - c["q"]) <= Q_BEST_MAX,
-                **uke,
             }
 
-        ranked = [_build_opt(c, idx_r, rp) for idx_r, (c, rp) in enumerate(zip(cands, rel_probs))]
         all_rel_probs = self._calc_rel_probs(all_cands)
         all_legal = [_build_opt(c, idx_r, rp) for idx_r, (c, rp) in enumerate(zip(all_cands, all_rel_probs))]
+        board = {**board, "game_mode": replay_info["game_mode"]}
+        board["defense_reading"] = add_option_reasoning(
+            board, all_legal, kyoku_events, pov_seat, env_snap,
+            shown_actions=None if is_free else {c["idx"] for c in cands},
+        )
+        by_idx = {opt["action_idx"]: opt for opt in all_legal}
+        ranked = [
+            dict(by_idx[c["idx"]], rank=i + 1, rel_prob=rp)
+            for i, (c, rp) in enumerate(zip(cands, rel_probs))
+        ]
 
         hand_pos: Dict[str, int] = {}
         for idx_h, p in enumerate(board["human_hand"]):
@@ -832,6 +840,7 @@ class PuzzleBank:
             "waits": waits,
             "at_furiten": at_furiten,
             "board": board,
+            "score_comparison": score_comparison(board, ranked, kyoku_events, pov_seat, self.model),
             "hidden_hands": extract_hidden_hands(env_snap, pov_seat),
             "ron_tiles": compute_ron_tiles(env_snap, pov_seat),
             "replay": replay_info,
@@ -1114,10 +1123,13 @@ class PuzzleBank:
 
 
 _bank: Optional[PuzzleBank] = None
+_bank_lock = threading.Lock()
 
 
 def get_puzzle_bank() -> PuzzleBank:
     global _bank
     if _bank is None:
-        _bank = PuzzleBank()
+        with _bank_lock:
+            if _bank is None:
+                _bank = PuzzleBank()
     return _bank
