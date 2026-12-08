@@ -567,6 +567,7 @@ def action_idx_to_mjai(
 # ---------------------------------------------------------------------------
 class MortalModel:
     _instance = None
+    _instance_lock = threading.Lock()
     _CUDA_GRAPH_BUCKETS = (1, 32, 96, 192)
 
     def __init__(self, weights_path: str = WEIGHTS_PATH):
@@ -850,7 +851,10 @@ class MortalModel:
     @classmethod
     def get(cls) -> "MortalModel":
         if cls._instance is None:
-            cls._instance = cls()
+            # Concurrent cold requests must share one GPU capture/inference lock.
+            with cls._instance_lock:
+                if cls._instance is None:
+                    cls._instance = cls()
         return cls._instance
 
     def evaluate_state(self, state: V4PlayerState, actor: int, difficulty: str = "konten") -> Dict[str, Any]:
